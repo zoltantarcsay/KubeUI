@@ -9,7 +9,8 @@ import SwiftUI
 /// `KUBEUI_OPEN=files:<namespace>/<pod>,logs:<namespace>/<pod>` opens those panel tabs at launch;
 /// `KUBEUI_EXPAND=/etc,/usr` expands folders in the last opened Files tab;
 /// `KUBEUI_OPEN=app:<namespace>/<application>` opens an Argo CD application;
-/// `KUBEUI_OPEN=shell:<namespace>/<pod>` opens a shell, typing `KUBEUI_SHELL_INPUT` (`\n` for Return).
+/// `KUBEUI_OPEN=shell:<namespace>/<pod>` opens a shell, typing `KUBEUI_SHELL_INPUT` (`\n` for Return);
+/// `KUBEUI_KIND=nodes` shows that resource kind at launch.
 struct DebugHooks: ViewModifier {
     let model: ClusterModel
     private static var started = false
@@ -25,6 +26,7 @@ struct DebugHooks: ViewModifier {
                 Self.started = true
                 Task { await Self.snapshotLoop(URL(fileURLWithPath: dir)) }
             }
+            if let kind = env["KUBEUI_KIND"].flatMap(ResourceKind.kind(id:)) { model.select(kind: kind) }
             if let inspect = env["KUBEUI_INSPECT"] {
                 let parts = inspect.split(separator: "/").map(String.init)
                 for _ in 0..<40 {

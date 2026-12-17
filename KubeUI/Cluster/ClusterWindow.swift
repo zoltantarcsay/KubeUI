@@ -9,6 +9,7 @@ struct ClusterWindow: View {
     @SceneStorage("context") private var savedContext: String?
     @SceneStorage("kind") private var savedKind: String?
     @AppStorage("panelHeight") private var panelHeight = 300.0
+    @AppStorage("nodesAsCapacity") private var nodesAsCapacity = true
 
     var body: some View {
         NavigationSplitView {
@@ -20,6 +21,8 @@ struct ClusterWindow: View {
                     if let focused = model.focusedApp {
                         ApplicationView(model: focused, close: model.closeApplication)
                             .id(focused.application.id)
+                    } else if model.kind.isNode, nodesAsCapacity {
+                        NodeMapView(model: model)
                     } else {
                         ResourceTable(model: model)
                     }
@@ -105,6 +108,16 @@ struct ClusterWindow: View {
             }
             .disabled(!model.kind.namespaced)
             .help("Namespace")
+        }
+        if model.kind.isNode, model.focusedApp == nil {
+            ToolbarItem {
+                Picker("View", selection: $nodesAsCapacity) {
+                    Label("Capacity", systemImage: "chart.bar.xaxis").tag(true)
+                    Label("List", systemImage: "list.bullet").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .help("Show nodes as capacity cards or as a list")
+            }
         }
         ToolbarItem {
             Button {

@@ -62,6 +62,14 @@ public enum JSONValue: Sendable, Hashable {
         }
     }
 
+    public var double: Double? {
+        switch self {
+        case .number(let n): n
+        case .string(let s): Double(s)
+        default: nil
+        }
+    }
+
     public var bool: Bool? {
         if case .bool(let b) = self { return b }
         return nil

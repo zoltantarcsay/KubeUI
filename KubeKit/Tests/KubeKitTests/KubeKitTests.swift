@@ -54,6 +54,101 @@ import Testing
     }
 }
 
+@Suite struct NodeCapacityTests {
+    private func pod(_ json: String) throws -> ScheduledPod {
+        ScheduledPod(KubeObject(try JSONValue.parse(Data(json.utf8))))
+    }
+
+    @Test func parsesQuantities() {
+        #expect(Quantity.parse("250m") == 0.25)
+        #expect(Quantity.parse("2") == 2)
+        #expect(Quantity.parse("128Mi") == 134_217_728)
+        #expect(Quantity.parse("1G") == 1e9)
+        #expect(Quantity.parse("129e6") == 129e6)
+        #expect(Quantity.parse("1500000n") == 0.0015)
+        #expect(Quantity.parse("lots") == nil)
+        #expect(Quantity.formatCPU(0.25) == "250m")
+        #expect(Quantity.formatCPU(1.5) == "1.5")
+        #expect(Quantity.formatCPU(4) == "4")
+        #expect(Quantity.formatBytes(1.5 * 0x1p30) == "1.5 Gi")
+        #expect(Quantity.formatBytes(256 * 0x1p20) == "256 Mi")
+    }
+
+    @Test func requestsCountInitContainersAtTheirPeak() throws {
+        let p = try pod(#"""
+        {"metadata": {"name": "web"}, "spec": {
+          "initContainers": [
+            {"name": "migrate", "resources": {"requests": {"cpu": "1", "memory": "64Mi"}}},
+            {"name": "proxy", "restartPolicy": "Always", "resources": {"requests": {"cpu": "100m"}}}],
+          "containers": [{"name": "app", "resources": {"requests": {"cpu": "200m", "memory": "128Mi"}}}, {"name": "bare"}],
+          "overhead": {"cpu": "50m"}}}
+        """#)
+        #expect(abs(p.requests.cpu - 1.05) < 1e-9)
+        #expect(p.requests.memory == 128 * 0x1p20)
+    }
+
+    @Test func namesTheDeploymentBehindAReplicaSet() throws {
+        let p = try pod(#"""
+        {"metadata": {"name": "web-5d4f8b7c9-abcde", "namespace": "demo", "labels": {"pod-template-hash": "5d4f8b7c9"},
+          "ownerReferences": [{"kind": "ReplicaSet", "name": "web-5d4f8b7c9", "controller": true}]}}
+        """#)
+        #expect(p.workloadKind == "Deployment" && p.workload == "web")
+        #expect(p.placement(taints: []).placement == .flexible)
+    }
+
+    @Test func staticPodsArePinnedAndDropTheNodeSuffix() throws {
+        let p = try pod(#"""
+        {"metadata": {"name": "etcd-n1", "namespace": "kube-system", "ownerReferences": [{"kind": "Node", "name": "n1", "controller": true}]}}
+        """#)
+        #expect(p.workload == "etcd" && p.placement(taints: []).placement == .pinned)
+    }
+
+    @Test func classifiesPlacement() throws {
+        let node = KubeObject(try JSONValue.parse(Data(#"""
+        {"metadata": {"name": "n1"}, "spec": {"taints": [
+          {"key": "dedicated", "value": "gpu", "effect": "NoSchedule"},
+          {"key": "node.kubernetes.io/not-ready", "effect": "NoExecute"}]},
+         "status": {"allocatable": {"cpu": "4", "memory": "8Gi", "pods": "110"}}}
+        """#.utf8)))
+        let pods = [
+            // DaemonSets pin themselves with node affinity; they must still read as DaemonSets.
+            try pod(#"""
+            {"metadata": {"name": "proxy-x", "namespace": "kube-system", "ownerReferences": [{"kind": "DaemonSet", "name": "proxy", "controller": true}]},
+             "spec": {"tolerations": [{"operator": "Exists"}],
+               "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["n1"]}]}]}}},
+               "containers": [{"name": "c", "resources": {"requests": {"cpu": "100m"}}}]}}
+            """#),
+            try pod(#"""
+            {"metadata": {"name": "train", "namespace": "ml"},
+             "spec": {"nodeSelector": {"gpu": "true"}, "tolerations": [
+               {"key": "dedicated", "operator": "Equal", "value": "gpu", "effect": "NoSchedule"},
+               {"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoExecute"}],
+               "containers": [{"name": "c", "resources": {"requests": {"cpu": "2"}}}]}}
+            """#),
+            try pod(#"""
+            {"metadata": {"name": "stray", "namespace": "ml"},
+             "spec": {"tolerations": [{"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoExecute"}],
+               "containers": [{"name": "c", "resources": {"requests": {"cpu": "500m"}}}]}}
+            """#),
+        ]
+        let summary = NodeSummary(node: node, pods: pods)
+        #expect(summary.requested(.daemonSet).cpu == 0.1)
+        #expect(summary.requested(.pinned).cpu == 2)
+        #expect(summary.requested(.flexible).cpu == 0.5)
+        #expect(summary.workloads.first { $0.name == "train" }?.reasons == ["Node selector: gpu=true", "Tolerates taint dedicated=gpu:NoSchedule"])
+        #expect(summary.allocatable.memory == 8 * 0x1p30 && summary.maxPods == 110)
+    }
+
+    @Test func readsKubeletSummary() throws {
+        let usage = NodeUsage(summary: try JSONValue.parse(Data(#"""
+        {"node": {"cpu": {"usageNanoCores": 250000000}, "memory": {"workingSetBytes": 1024}, "fs": {"usedBytes": 2048}},
+         "pods": [{"podRef": {"name": "web", "namespace": "demo"}, "cpu": {"usageNanoCores": 1000000}, "ephemeral-storage": {"usedBytes": 7}}]}
+        """#.utf8)))
+        #expect(usage.node == Resources(cpu: 0.25, memory: 1024, storage: 2048))
+        #expect(usage.pods["demo/web"] == Resources(cpu: 0.001, memory: 0, storage: 7))
+    }
+}
+
 @Suite struct ImageReferenceTests {
     @Test func parsesCommonReferences() {
         let hub = ImageReference("busybox:1.36")

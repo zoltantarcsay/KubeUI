@@ -117,6 +117,18 @@ public struct KubeClient: Sendable {
         _ = try await kubectl.run(args(["rollout", "restart", "\(kind.id)/\(name)"], namespace: namespace))
     }
 
+    /// Measured CPU, memory and disk use of a node and its pods, straight from its kubelet.
+    /// Falls back to metrics-server (no disk, no pods) where RBAC forbids `nodes/proxy`.
+    public func nodeUsage(_ node: String) async throws -> NodeUsage {
+        do {
+            return NodeUsage(summary: try JSONValue.parse(try await kubectl.run(args(["get", "--raw", "/api/v1/nodes/\(node)/proxy/stats/summary"]))))
+        } catch {
+            guard let data = try? await kubectl.run(args(["get", "--raw", "/apis/metrics.k8s.io/v1beta1/nodes/\(node)"])),
+                  let metrics = try? JSONValue.parse(data) else { throw error }
+            return NodeUsage(node: Resources(metrics["usage"]))
+        }
+    }
+
     public func logs(pod: String, namespace: String, container: String?, tail: Int, follow: Bool, previous: Bool = false) -> AsyncThrowingStream<Data, Error> {
         var rest = ["logs", pod, "--tail=\(tail)"]
         if let container { rest += ["--container", container] }

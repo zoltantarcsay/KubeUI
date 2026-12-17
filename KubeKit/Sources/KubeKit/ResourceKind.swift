@@ -79,6 +79,7 @@ public struct ResourceKind: Sendable, Identifiable, Hashable {
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     public var isPod: Bool { id == "pods" }
+    public var isNode: Bool { id == "nodes" }
     public var isArgoApplication: Bool { id == ResourceKind.argoApplications.id }
     public var isScalable: Bool { ["deployments.apps", "statefulsets.apps", "replicasets.apps"].contains(id) }
     public var isRestartable: Bool { ["deployments.apps", "statefulsets.apps", "daemonsets.apps"].contains(id) }
